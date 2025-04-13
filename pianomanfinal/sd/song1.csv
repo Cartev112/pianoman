@@ -1,0 +1,7 @@
+frequency,duration,column
+440,1000,0  // A4, 1000ms delay before spawning, Col 0
+523,500,1   // C5, 500ms after previous note spawns, Col 1
+587,500,2   // D5, 500ms after previous note spawns, Col 2
+659,250,3   // E5, 250ms after previous note spawns, Col 3
+0,1000,0    // Rest (freq 0), 1000ms after previous note spawns
+440,500,0   // A4, 500ms after rest spawns, Col 0

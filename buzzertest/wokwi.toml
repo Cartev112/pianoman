@@ -1,0 +1,8 @@
+[wokwi]
+version = 1
+firmware = "build/buzzertest.ino.elf"
+elf = 'build/buzzertest.ino.elf'
+[[components]]
+type = "buzzer"
+id = "buzzer1"
+pin = 8

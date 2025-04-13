@@ -1,0 +1,13 @@
+[wokwi]
+version=1
+firmware='build/pianomanfinal.ino.hex'
+elf='build/pianomanfinal.ino.elf'
+
+[[vm.sdcard.files]]
+# Path to your *local* CSV file, relative to this wokwi.toml file.
+# Since song1.csv is inside an 'sd' subfolder, the path is 'sd/song1.csv'.
+source = 'sd/song1.csv'
+
+# The filename as it should appear *inside* the virtual SD card image.
+# Use standard 8.3 uppercase format for best compatibility with the Arduino SD library.
+target = 'SONG1.CSV'
