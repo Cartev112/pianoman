@@ -7,13 +7,13 @@ import collections # Needed for deque
 
 # Define the input MIDI file path
 # Make sure this path is correct for your system
-file = r"C:\Users\cwhit\OneDrive\Desktop\piano man\basketcasemidi.mid"
+file = r"C:\Users\cwhit\OneDrive\Desktop\piano man\basketcase.mid"
 # Define the desired output CSV file path
 output_file = "test_corrected.csv"
 
 def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
     """
-    Converts a MIDI file to a CSV format containing frequency, duration (in seconds),
+    Converts a MIDI file to a CSV format containing frequency, duration (in milliseconds),
     and assigned column for buzzer playback.
 
     Args:
@@ -84,9 +84,6 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
                         # print(f"Warning: Negative duration encountered for note {msg.note}. Setting to 0.") # Debug
                         duration_ms = 0
 
-                    # Convert duration to SECONDS for output
-                    duration_s = duration_ms / 1000.0
-
                     # Calculate frequency
                     # MIDI note 69 = A4 = 440 Hz
                     try:
@@ -98,8 +95,8 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
                     output_events.append({
                         'note': msg.note, # Keep note number for column assignment logic
                         'frequency': frequency,
-                        'duration': duration_s,
-                        'start_time': start_time_ms / 1000.0 # Store start time in seconds for sorting
+                        'duration_ms': int(round(duration_ms)),
+                        'start_time_ms': int(round(start_time_ms))
                     })
                     # print(f"  Note Off: {msg.note} at {current_time_ms / 1000.0:.3f}s, Start: {start_time_ms / 1000.0:.3f}s, Dur: {duration_s:.3f}s") # Debug
 
@@ -111,7 +108,7 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
     # --- Post-processing ---
 
     # 1. Sort events by start time - crucial for correct playback order and column assignment
-    output_events.sort(key=lambda x: x['start_time'])
+    output_events.sort(key=lambda x: x['start_time_ms'])
     print(f"\nTotal notes processed: {len(output_events)}")
 
     # 2. Assign columns based on the sorted events
@@ -119,37 +116,25 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
         print("No note events found in the MIDI file.")
     else:
         print(f"Assigning columns (max {num_columns})...")
-        current_column = 0
-        output_events[0]['column'] = current_column # Assign column to the first note
-
-        for i in range(1, len(output_events)):
-            prev_event = output_events[i-1]
-            curr_event = output_events[i]
-
-            # Assign column based on pitch difference relative to the previous note *in time*
-            if curr_event['note'] > prev_event['note']:
-                current_column = (current_column + 1) % num_columns
-            elif curr_event['note'] < prev_event['note']:
-                # Ensure positive modulo result ((n % M) + M) % M works for negative n
-                current_column = (current_column - 1 + num_columns) % num_columns
-            # If notes are the same, keep the same column (implicitly)
-
-            curr_event['column'] = current_column
+        # Assign columns directly based on note number
+        for curr_event in output_events:
+             curr_event['column'] = curr_event['note'] % num_columns
 
     # 3. Write to CSV
     print(f"Writing data to {output_csv}...")
     try:
         with open(output_csv, mode='w', newline='') as csvfile:
             # Define the fields we want in the final CSV output
-            fieldnames = ['frequency', 'duration', 'column']
+            fieldnames = ['start_time_ms', 'frequency', 'duration_ms', 'column']
             writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
 
             writer.writeheader()
             for event in output_events:
                 # Create a dictionary containing only the required fields for the row
                 row_data = {
+                    'start_time_ms': event['start_time_ms'],
                     'frequency': event['frequency'],
-                    'duration': event['duration'],
+                    'duration_ms': event['duration_ms'],
                     # Use .get() with a default in case column assignment failed for some reason
                     'column': event.get('column', 0)
                 }

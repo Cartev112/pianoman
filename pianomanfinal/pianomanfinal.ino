@@ -1,28 +1,18 @@
-#include <Arduino.h>
 #include <math.h>
-#include <stdlib.h> // For malloc, realloc, free
-#include <SPI.h>    // For SD card
-#include <SD.h>     // For SD card
+#include <stdlib.h> // For malloc, realloc, free (though not used currently for notes)
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
+#include <avr/pgmspace.h> // For PROGMEM
 
 // --- Configuration Constants ---
-// Hardware Pins
-const int LATCH_PIN = 8;  // Shift Register Latch (STCP) - MOVED from 10
-const int CLOCK_PIN = A0; // Shift Register Clock (SHCP) - MOVED from 13 (A0 is Digital 14)
-const int DATA_PIN  = A2; // Shift Register Data (DS) - MOVED from 11 (A2 is Digital 16)
-const int SD_CS_PIN = 9;  // SD Card Chip Select pin (Leave as 9)
-const int buttonPins[] = {2, 3, 4, 5}; // Column buttons (Keep)
-const int navButtonPin = 6;           // Navigation button (Keep)
-const int buzzerPin = 7;              // Buzzer (Ensure wiring matches!)
-const int POT_PIN = A1;               // Potentiometer analog input (Ensure wiring matches!)
-
-
-// *** IMPORTANT SPI PIN NOTE ***
-// Default SPI pins on Arduino Uno/Nano are: MOSI: 11, MISO: 12, SCK: 13, SS: 10
-// YOUR CURRENT SHIFT REGISTER PINS (11, 13) CONFLICT!
-// ** YOU MUST REMAP LATCH_PIN, CLOCK_PIN, DATA_PIN TO OTHER PINS (e.g., 8, 12, 7 or others) **
-// This code *ASSUMES* you have remapped the shift register pins. Wiring must match!
+// Hardware Pins (Ensure these match your wiring!)
+const int LATCH_PIN = 8;  // Shift Register Latch (STCP)
+const int CLOCK_PIN = A0; // Shift Register Clock (SHCP) (Digital 14)
+const int DATA_PIN  = A2; // Shift Register Data (DS) (Digital 16)
+const int buttonPins[] = {2, 3, 4, 5}; // Column buttons
+const int navButtonPin = 6;           // Navigation button
+const int BUZZER_PIN = 7;              // Buzzer
+const int POT_PIN = A1;               // Potentiometer analog input
 
 // LCD Configuration
 const int LCD_ADDR = 0x27; // Typical I2C Address
@@ -37,7 +27,6 @@ const int HIT_ROW = NUM_ROWS - 1; // The row where notes are hit (bottom row)
 // Game & Timing
 const unsigned long NOTE_FALL_INTERVAL_BASE = 300; // Base milliseconds for note to fall one row
 const unsigned long HIT_NOTE_AUDIBLE_DURATION = 150; // Duration of tone when hitting a note (ms)
-const unsigned long MUSIC_NOTE_AUDIBLE_DURATION = 200; // Default duration of background music tones (ms) - Adjust as needed!
 float tempoMultiplier = 1.0; // Tempo adjustment (0.5x to 2.0x)
 unsigned long currentNoteFallInterval = NOTE_FALL_INTERVAL_BASE;
 
@@ -46,47 +35,135 @@ const unsigned long DEBOUNCE_DELAY = 50;     // Milliseconds for button debounce
 const unsigned long HOLD_THRESHOLD = 1000;   // Milliseconds to register a hold
 const unsigned long TAP_THRESHOLD = 400;     // Max milliseconds for a tap
 
-// SD Card & Songs
-const int MAX_SONGS = 5;    // Reduced Max number of songs to list (SAVE SRAM)
-const int MAX_FILENAME_LEN = 13; // Max length for 8.3 filenames + null terminator
-char songFiles[MAX_SONGS][MAX_FILENAME_LEN];
-int numSongs = 0;
-int selectedSongIndex = 0;
-File currentSongFile; // File object for the currently open song
-
 // --- Data Structures ---
-// REMOVED SongNote struct - we read on demand
-
 // Represents an active note falling on the grid
 struct ActiveNote {
     int col;
     int row; // Current visual row (0 = top, NUM_ROWS-1 = bottom)
     int freq;
-    unsigned long duration; // Tone duration if hit (use HIT_NOTE_AUDIBLE_DURATION)
-    // songNoteIndex removed as we don't store the whole song
+    unsigned long duration; // Tone duration if hit
+    uint16_t durationMs;  // Duration of the note in milliseconds (for buzzer)
 };
 
-// Dynamic Array for Active Notes on Screen
-ActiveNote* activeNotes = NULL;
+// Static Array for Active Notes on Screen
+const int MAX_ACTIVE_NOTES = 8; // Static array size
+ActiveNote activeNotes[MAX_ACTIVE_NOTES]; // Static array
 int activeNotesCount = 0;
-int activeNotesCapacity = 0;
-const int INITIAL_ACTIVE_NOTES_CAPACITY = 8; // Reduced initial capacity (SAVE SRAM)
 
-// REMOVED Globals related to pre-loaded songNotes array
-// SongNote* songNotes = NULL;
-// int totalSongNotes = 0;
-// int songNotesCapacity = 0;
+// --- PROGMEM Song Data ---
+// Structure to hold note data in PROGMEM
+struct SongNote {
+  unsigned long startTimeMs; // Absolute time from song start (ms) to spawn the note
+  uint16_t frequency;        // Hz
+  unsigned long durationMs;  // How long the note lasts (ms) - for potential future use
+  uint8_t column;            // 0-3
+};
+
+// Data for Basket Case (generated from test_corrected.csv)
+const SongNote basketCaseSong[] PROGMEM = {
+    { 0, 466, 471, 2 },
+    { 529, 415, 176, 0 },
+    { 706, 391, 176, 3 },
+    { 882, 415, 353, 0 },
+    { 1235, 466, 1235, 2 },
+    { 2471, 587, 353, 2 },
+    { 2824, 622, 353, 3 },
+    { 3176, 587, 235, 2 },
+    { 3529, 523, 176, 0 },
+    { 3706, 466, 176, 2 },
+    { 4059, 466, 1235, 2 },
+    { 5294, 587, 235, 2 },
+    { 5647, 622, 353, 3 },
+    { 6000, 587, 235, 2 },
+    { 6353, 523, 176, 0 },
+    { 6529, 466, 176, 2 },
+    { 6882, 466, 176, 2 },
+    { 7235, 466, 176, 2 },
+    { 7588, 466, 176, 2 },
+    { 7941, 587, 176, 2 },
+    { 8118, 622, 176, 3 },
+    { 8294, 587, 176, 2 },
+    { 8471, 587, 471, 2 },
+    { 11294, 466, 471, 2 },
+    { 11824, 415, 176, 0 },
+    { 12000, 391, 176, 3 },
+    { 12176, 415, 353, 0 },
+    { 12529, 466, 1235, 2 },
+    { 13765, 587, 353, 2 },
+    { 14118, 622, 353, 3 },
+    { 14471, 587, 235, 2 },
+    { 14824, 523, 176, 0 },
+    { 15000, 466, 176, 2 },
+    { 15353, 466, 1235, 2 },
+    { 16588, 587, 235, 2 },
+    { 16941, 622, 353, 3 },
+    { 17294, 587, 235, 2 },
+    { 17647, 523, 176, 0 },
+    { 17824, 466, 176, 2 },
+    { 18176, 466, 176, 2 },
+    { 18529, 466, 176, 2 },
+    { 18882, 466, 176, 2 },
+    { 19235, 698, 176, 1 },
+    { 19412, 783, 176, 3 },
+    { 19588, 698, 176, 1 },
+    { 19765, 698, 471, 1 },
+    { 23118, 415, 176, 0 },
+    { 23294, 523, 176, 0 },
+    { 23471, 622, 353, 3 },
+    { 23824, 622, 176, 3 },
+    { 24176, 587, 353, 2 },
+    { 24529, 523, 353, 0 },
+    { 24882, 523, 353, 0 },
+    { 25235, 466, 176, 2 },
+    { 25412, 466, 353, 2 },
+    { 28765, 415, 176, 0 },
+    { 28941, 523, 176, 0 },
+    { 29118, 622, 353, 3 },
+    { 29471, 622, 176, 3 },
+    { 29824, 587, 353, 2 },
+    { 30176, 523, 353, 0 },
+    { 30529, 523, 353, 0 },
+    { 30882, 466, 176, 2 },
+    { 31059, 466, 353, 2 },
+    { 33706, 391, 176, 3 },
+    { 33882, 415, 353, 0 },
+    { 34235, 415, 353, 0 },
+    { 34588, 523, 176, 0 },
+    { 34765, 622, 235, 3 },
+    { 35118, 587, 176, 2 },
+    { 36176, 523, 353, 0 },
+    { 36529, 466, 118, 2 },
+    { 36706, 466, 353, 2 },
+    { 37059, 466, 353, 2 },
+    { 37412, 554, 176, 1 },
+    { 37588, 698, 235, 1 },
+    { 37941, 698, 118, 1 },
+    { 38294, 622, 471, 3 },
+    { 39000, 587, 353, 2 },
+    { 39529, 622, 353, 3 },
+    { 39882, 523, 353, 0 },
+    { 40235, 523, 353, 0 },
+    { 40588, 415, 176, 0 },
+    { 40765, 466, 176, 2 },
+    { 41294, 466, 176, 2 },
+    { 41471, 466, 176, 2 },
+    { 41647, 523, 176, 0 },
+    { 41824, 622, 471, 3 },
+    { 42353, 622, 945, 3 },
+  }; // End of basketCaseSong
+
+// Calculate the number of notes in the song array
+const int basketCaseSongLength = sizeof(basketCaseSong) / sizeof(SongNote);
+int currentProgmemNoteIndex = 0; // Index of the next note to read from PROGMEM
 
 // --- Game State ---
 enum GameState {
-    IDLE,            // Initial state, SD initializing
-    SONG_SELECTION,  // Scrolling through songs
-    LOADING_SONG,    // Opening SD file
     PLAYING,
     PAUSED,
     GAME_OVER
 };
-GameState currentState = IDLE;
+GameState currentState = PLAYING; // Start directly in PLAYING state after setup
+GameState previousState = PLAYING; // Track previous state for conditional initialization
 unsigned long stateEntryTime = 0; // Time when the current state was entered
 
 // --- Game Variables ---
@@ -97,70 +174,61 @@ unsigned long pauseStartTime = 0;    // millis() when pause began
 unsigned long totalPausedTime = 0; // Total time spent paused during the song
 unsigned long lastNoteFallTime = 0; // millis() when notes last moved down
 
-// --- NEW: Variables for On-Demand SD Reading ---
-// Holds details of the NEXT note to be processed (read from SD)
+// --- On-Demand Note Reading Variables (from PROGMEM) ---
 unsigned long nextNoteAbsSpawnTime = 0; // Absolute millis() time this note should spawn/play
 int           nextNoteFreq = 0;
-int           nextNoteCol = 0;
-unsigned long nextNoteRelativeDelay = 0; // The delay value read from the CSV for this note
-bool          songHasMoreNotes = false; // Flag if there are more notes to read from file
-
-// --- NEW: Variables for Background Music Playback ---
-unsigned long musicNoteEndTime = 0; // millis() timestamp when the current background note should end
-bool          musicPlaying = false; // Flag to indicate if a background note is currently playing
+int           nextNoteColumn = 0;
+unsigned long nextNoteDurationMs = 0; // The duration value read from PROGMEM for this note
 
 // --- Hardware Objects ---
 LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
 
-// --- Function Prototypes ---
+// === Function Prototypes ===
+// Loop and Setup
+void loop();
+void setup();
+// State Management
 void changeState(GameState newState);
+// Active Note Management
+void initActiveNotes();
+void freeActiveNotes();
+bool addActiveNoteFromData(int freq, int col, uint16_t durMs); // Updated prototype
+void removeActiveNoteAtIndex(int index);
+// Game Logic
+void runGame();
+void spawnNotes(unsigned long currentSongTime);
+void updateNotesFall();
+void checkHits();
+// LED Grid
+void updateLEDGrid();
+void clearLEDGrid();
+// Input Handling
+void handleNavButton();
+void handlePotentiometer();
+// Display Updates
 void updateDisplay();
-void updateDisplayIdle();
-void updateDisplaySongSelection();
-void updateDisplayLoading();
 void updateDisplayPlaying();
 void updateDisplayPaused();
 void updateDisplayGameOver();
-void listSongs();
-bool loadSong(const char* filename);
-// void freeSongData(); // Removed
-void initActiveNotes();
-void freeActiveNotes();
-// void addActiveNote(const SongNote &sn, int songIndex); // Removed
-bool addActiveNoteFromData(int freq, int col); // Modified
-void removeActiveNoteAtIndex(int index);
-void updateNotesFall();
-void spawnNotes(unsigned long currentSongTime); // Modified
-void updateMusicPlayback(unsigned long currentSongTime); // Added/Modified
-bool readNextNoteFromFile(); // Added
-void checkHits();
-void updateLEDGrid();
-void clearLEDGrid();
-void handleNavButton();
-void handlePotentiometer();
-int getFrequencyFromMIDI(int midiNote); // Kept for potential future use
+// PROGMEM Loading
+bool readNextNoteFromProgmem();
 
 // === SETUP ===
 void setup() {
     Serial.begin(115200);
-    Serial.println(F("--- Rhythm Game Starting ---")); // Use F() macro
+    Serial.println(F("--- Rhythm Game Starting (PROGMEM Mode) ---"));
 
     // --- Pin Modes ---
-    // Shift registers - **REMEMBER PIN CONFLICTS WITH SPI - REMAP THESE!**
-    Serial.println(F("WARNING: Ensure Shift Reg pins (10,11,13) are remapped!"));
     pinMode(LATCH_PIN, OUTPUT);
     pinMode(CLOCK_PIN, OUTPUT);
     pinMode(DATA_PIN, OUTPUT);
-    digitalWrite(LATCH_PIN, LOW); // Ensure registers are clear initially
+    digitalWrite(LATCH_PIN, LOW); // Ensure registers clear
 
-    // Buttons (Internal Pullups)
     for (int i = 0; i < NUM_COLS; i++) {
         pinMode(buttonPins[i], INPUT_PULLUP);
     }
     pinMode(navButtonPin, INPUT_PULLUP);
-
-    // Other Hardware
-    pinMode(buzzerPin, OUTPUT);
+    pinMode(BUZZER_PIN, OUTPUT);
     pinMode(POT_PIN, INPUT);
 
     // --- Initialize LCD ---
@@ -168,35 +236,34 @@ void setup() {
     lcd.init();
     lcd.backlight();
     lcd.clear();
-    lcd.print(F("Initializing...")); // Use F() macro
+    lcd.print(F("Loading..."));
 
-    // --- Initialize SD Card ---
-    Serial.print(F("Initializing SD card... ")); // Use F() macro
-    pinMode(SD_CS_PIN, OUTPUT);       // Set CS pin as output (Pin 9 used)
-    digitalWrite(SD_CS_PIN, HIGH);    // Deselect card initially
+    // --- Initialize Game for PROGMEM song ---
+    initActiveNotes();
+    score = 0;
+    combo = 0;
+    totalPausedTime = 0;
+    currentProgmemNoteIndex = 0; // Start from the first note
+    nextNoteAbsSpawnTime = 0; // Reset absolute time
 
-    if (!SD.begin(SD_CS_PIN)) {
-        Serial.println(F(" FAIL!")); // Use F() macro
-        lcd.clear();
-        lcd.print(F("SD Card Error!")); // Use F() macro
-        while (true); // Halt on critical error
+    // Read the very first note's data to prime the system
+    if (!readNextNoteFromProgmem()) {
+        Serial.println(F("ERROR: No notes found in PROGMEM song!"));
+        // Handle error state? For now, just prevent playing.
     }
-    Serial.println(F(" OK")); // Use F() macro
-    lcd.clear();
-    lcd.print(F("SD OK.")); // Use F() macro
-    delay(500);
+    // Add the first note's delay to the absolute spawn time
+    // The time read is the delay *before* this note should play
+    // nextNoteAbsSpawnTime += nextNoteRelativeDelay; REMOVED
 
-    // --- Initial Game State ---
-    listSongs(); // Find available songs
-    if (numSongs > 0) {
-       changeState(SONG_SELECTION);
-    } else {
-        lcd.clear();
-        lcd.print(F("No Songs Found!")); // Use F() macro
-        currentState = IDLE; // Stay IDLE, showing error
-    }
+    // --- Prepare Initial State ---
+    // initActiveNotes(); // Already called above
+    // Change state AFTER setup is complete
+    changeState(PLAYING); // Start in PLAYING state
+    songStartTime = millis(); // Set start time NOW
+    lastNoteFallTime = songStartTime; // Initialize fall time
+    stateEntryTime = songStartTime; // Initialize state entry time
 
-    initActiveNotes(); // Initialize the dynamic array for on-screen notes
+    Serial.println(F("Setup complete."));
 }
 
 // === MAIN LOOP ===
@@ -208,14 +275,20 @@ void loop() {
     // --- State Machine Logic ---
     switch (currentState) {
         case PLAYING:
+            // Initialize PLAYING state variables ONCE on first entry into this case
+            // This initialization is now primarily handled in setup() or when resuming from PAUSE
+            // if (previousState != PLAYING) { // Simplified check - if we just entered PLAYING
+            //     if (previousState == PAUSED) { // Resuming from pause
+            //          totalPausedTime += millis() - pauseStartTime;
+            //          lastNoteFallTime += millis() - pauseStartTime; // Adjust last fall time too 
+            //     } // No else needed, setup handles initial entry
+            //     previousState = PLAYING; // Mark initialization as done for this entry into PLAYING state 
+            // }
             runGame();
             break;
         case PAUSED:
             // Logic paused, inputs handled
             break;
-        case IDLE:
-        case SONG_SELECTION:
-        case LOADING_SONG:
         case GAME_OVER:
             // No active game logic running
             break;
@@ -223,12 +296,11 @@ void loop() {
 
     // --- Output Updates ---
     updateDisplay(); // Update LCD based on current state (uses F() macro internally now)
+    // Update LED grid only in relevant states
     if (currentState == PLAYING || currentState == PAUSED || currentState == GAME_OVER) {
        updateLEDGrid(); // Update LEDs based on activeNotes array
-    } else if (currentState == SONG_SELECTION) {
-        clearLEDGrid(); // Ensure LEDs are off during selection
-    } else {
-        clearLEDGrid(); // Ensure LEDs are off in other states
+    } else { // Removed IDLE, etc.
+        clearLEDGrid(); // Ensure LEDs are off in other states (shouldn't be hit now)
     }
 
     // Small delay helps stability and reduces busy-waiting
@@ -236,254 +308,119 @@ void loop() {
     delay(5);
 }
 
-// === State Management ===
-void changeState(GameState newState) {
-    Serial.print(F("Changing state from ")); Serial.print(currentState); // Use F() macro
-    Serial.print(F(" to ")); Serial.println(newState); // Use F() macro
+// === INPUT HANDLING ===
 
-    // --- Cleanup actions based on OLD state ---
-    if (currentState == PLAYING || currentState == PAUSED) {
-        noTone(buzzerPin); // Stop any sound when leaving play/pause
-        musicPlaying = false;
-        if (newState != PLAYING && newState != PAUSED) { // If leaving playback modes entirely
-             if (currentSongFile) {
-                 currentSongFile.close(); // Close the song file
-                 Serial.println(F("Closed song file.")); // Use F() macro
-             }
+void handlePotentiometer() {
+    static unsigned long lastPotReadTime = 0;
+    const unsigned long POT_READ_INTERVAL = 100; // Read every 100ms to avoid excessive reads
+
+    unsigned long now = millis();
+    if (now - lastPotReadTime >= POT_READ_INTERVAL) {
+        lastPotReadTime = now;
+
+        // Read the raw value
+        int potValue = analogRead(POT_PIN);
+
+        // Map 0-1023 to 0.5 - 2.0 multiplier
+        // Using float map logic: output = out_min + (output_max - out_min) * ((input - input_min) / (input_max - input_min))
+        float newMultiplier = 0.5 + (2.0 - 0.5) * ( (float)potValue / 1023.0 );
+
+        // Only update if the change is significant enough (avoids noise)
+        if (abs(newMultiplier - tempoMultiplier) > 0.05) {
+            tempoMultiplier = newMultiplier;
+            currentNoteFallInterval = (unsigned long)(NOTE_FALL_INTERVAL_BASE / tempoMultiplier);
+
+            // Clamp interval to prevent it from being too fast or too slow
+            if (currentNoteFallInterval < 100) currentNoteFallInterval = 100; // Min interval 100ms
+            if (currentNoteFallInterval > 1000) currentNoteFallInterval = 1000; // Max interval 1000ms
+
+            //Serial.print(F("DEBUG POT: Value=")); Serial.print(potValue); // Still useful to see averaged value used
+            //Serial.print(F(", Multiplier=")); Serial.print(tempoMultiplier);
+            //Serial.print(F(", Interval=")); Serial.println(currentNoteFallInterval);
         }
     }
-     if (currentState == GAME_OVER && (newState == SONG_SELECTION || newState == IDLE)) {
-         // Clean up active notes from previous game if transition allows
-         freeActiveNotes();
-         initActiveNotes(); // Re-init for next game
-     }
+}
 
-    // --- Setup actions based on NEW state ---
-    GameState previousState = currentState;
+// === State Management ===
+void changeState(GameState newState) {
+    if (newState == currentState) return; // No change
+
+    Serial.print(F("Changing state from ")); Serial.print(previousState); 
+    Serial.print(F(" to ")); Serial.println(newState); 
+
+    GameState oldState = currentState; // Store old state for logic below
+
+    // --- Cleanup actions based on OLD state ---
+    if (oldState == PLAYING) {
+         noTone(BUZZER_PIN); // Stop hit sounds if any were playing
+    }
+    // No specific cleanup needed for PAUSED or GAME_OVER exit in this simple version
+
+    // --- Set New State --- 
+    // Ensure previousState is set BEFORE updating currentState
+    previousState = oldState; // Record the state we are LEAVING
     currentState = newState;
     stateEntryTime = millis();
 
+    // --- Initialization actions based on NEW state ---
     if (newState == PLAYING) {
-        if (previousState != PAUSED) { // Reset only if NOT resuming from pause
-            score = 0;
-            combo = 0;
-            songStartTime = millis();
-            lastNoteFallTime = songStartTime;
-            totalPausedTime = 0;
-            activeNotesCount = 0; // Clear visual notes
-            tempoMultiplier = 1.0; // Reset tempo for new song
-            currentNoteFallInterval = NOTE_FALL_INTERVAL_BASE / tempoMultiplier;
-
-            // Reset On-Demand Reading State
-            // loadSong should have already read the first note's data
-            // Need to reset the absolute time calculation basis
-             nextNoteAbsSpawnTime = 0; // Reset absolute time base before reading first note in loadSong
-             // Re-call loadSong? No, loadSong happens before state change.
-             // Reset music playback state
-             musicPlaying = false;
-             musicNoteEndTime = songStartTime; // Sync with song start
-
-             Serial.println(F("Starting Song Playback (Reset)")); // Use F() macro
-
-        } else { // Resuming from PAUSE
-             totalPausedTime += millis() - pauseStartTime;
-             // Adjust music end time if a note was playing
-             if (musicPlaying) {
-                 musicNoteEndTime += (millis() - pauseStartTime);
-             }
-             Serial.println(F("Resuming Song Playback")); // Use F() macro
-        }
-
+        if (previousState == PAUSED) { // Resuming from pause
+            unsigned long pausedDuration = millis() - pauseStartTime;
+            totalPausedTime += pausedDuration;
+            lastNoteFallTime += pausedDuration; // Adjust last fall time too
+            // nextNoteAbsSpawnTime += pausedDuration; REMOVED - Spawn time is absolute, doesn't need adjustment
+            Serial.print(F("Resuming. Total paused time: ")); Serial.println(totalPausedTime);
+        } 
+        // Initialization for entering PLAYING from other states (like GAME_OVER via setup) is now handled in setup()
     } else if (newState == PAUSED) {
+        Serial.println(F("DEBUG: changeState() -> Entering PAUSED setup"));
         pauseStartTime = millis();
-        // noTone handled in state exit check
+        noTone(BUZZER_PIN); // Ensure buzzer is off when pausing
     } else if (newState == GAME_OVER) {
-        // noTone handled in state exit check
-    } else if (newState == SONG_SELECTION) {
-        selectedSongIndex = 0; // Start selection at the first song
-    } else if (newState == LOADING_SONG) {
-         // loadSong is called *before* this state usually
-         // Display handled by updateDisplayLoading
-    } else if (newState == IDLE) {
-         // Cleanup if entered unexpectedly
-        if (currentSongFile) currentSongFile.close();
-        freeActiveNotes();
-        initActiveNotes();
+        Serial.println(F("GAME OVER"));
+        noTone(BUZZER_PIN); // Ensure buzzer is off
+        clearLEDGrid(); // Clear the grid
     }
+    // Removed SONG_SELECTION, LOADING_SONG, IDLE cases
 
     updateDisplay(); // Update display immediately on state change
 }
 
-
-// === SD Card and Song Listing ===
-
-// Scans the root of the SD card for .CSV files
-// From your code:
-void listSongs() {
-    numSongs = 0;
-    File root = SD.open("/"); // Open the root directory
-    if (!root) {
-        Serial.println(F("Error opening SD root!"));
-        return;
-    }
-    // root.rewindDirectory(); // Good practice, though usually implied by open
-
-    Serial.println(F("Scanning for songs (.csv)..."));
-    while (numSongs < MAX_SONGS) {
-        // TEMPORARY DEBUG - inside the while loop
-File entry = root.openNextFile();
-if (!entry) break;
-const char* name = entry.name();
-Serial.print(F("  Found raw entry: ")); Serial.println(name); // See exactly what it finds
-if (strcmp(name, "SONG1.CSV") == 0) { // Exact match test
-    Serial.println(F("  >>> Exact match found! <<<"));
-    // Add to list logic here...
-    numSongs++; // Just increment for now to see if it finds it
-}
-entry.close();
-    }
-    root.close(); // Close the root directory handle
-    Serial.print(F("Found ")); Serial.print(numSongs); Serial.println(F(" songs."));
-}
-
-// === On-Demand Song Loading & Reading ===
-
-// Opens the song file and reads the very first note's details.
-// Returns true if successful, false on error.
-bool loadSong(const char* filename) {
-    if (currentSongFile) { // Close previous file if open
-        currentSongFile.close();
-    }
-
-    currentSongFile = SD.open(filename, FILE_READ);
-    if (!currentSongFile) {
-        Serial.print(F("Error opening song: ")); Serial.println(filename); // Use F() macro
-        songHasMoreNotes = false;
-        return false;
-    }
-    Serial.print(F("Loading song: ")); Serial.println(filename); // Use F() macro
-
-    currentSongFile.seek(0); // Ensure we are at the start
-
-    // --- Prime the pump: Read the *first* note's data ---
-    nextNoteAbsSpawnTime = 0; // Reset absolute time base for the new song
-    songHasMoreNotes = readNextNoteFromFile(); // Read data into nextNote... variables
-
-    if (!songHasMoreNotes) {
-        Serial.println(F("Song file seems empty or unreadable!")); // Use F() macro
-        currentSongFile.close();
-        return false;
-    }
-
-    Serial.println(F("First note details loaded. Ready to play.")); // Use F() macro
-    return true; // File opened, first note details loaded
-}
-
-// Reads the next valid note line from the currently open song file.
-// Updates the `nextNote...` global variables.
-// Returns true if a note was read, false if EOF or error.
-// CSV Format assumed: freq,relative_delay_ms,col
-bool readNextNoteFromFile() {
-    if (!currentSongFile || !currentSongFile.available()) {
-        return false; // No file or end of file reached
-    }
-
-    char lineBuffer[64]; // Buffer for one line
-    while (currentSongFile.available()) {
-        int readCount = currentSongFile.readBytesUntil('\n', lineBuffer, sizeof(lineBuffer) - 1);
-        lineBuffer[readCount] = '\0';
-
-        if (readCount <= 0) continue; // Skip potentially empty lines/EOF issues
-
-        // Trim leading/trailing whitespace (simple version)
-        char *start = lineBuffer;
-        while(isspace(*start)) start++;
-        if(*start == 0 || *start == '#') continue; // Skip empty or comment lines
-
-        // Parse the line: freq,relative_delay,col
-        char* token;
-        token = strtok(start, ",\n\r"); // Use comma, newline, carriage return as delimiters
-        if (token == NULL) continue; // Skip malformed line
-        int freq = atoi(token);
-
-        token = strtok(NULL, ",\n\r");
-        if (token == NULL) continue; // Skip malformed line
-        unsigned long relativeDelay = atol(token); // Delay SINCE THE PREVIOUS NOTE SPAWNED
-
-        token = strtok(NULL, ",\n\r");
-        if (token == NULL) continue; // Skip malformed line
-        int col = atoi(token);
-
-        // --- Update the globals for the note we JUST read ---
-        nextNoteFreq = freq;
-        nextNoteCol = constrain(col, 0, NUM_COLS - 1);
-        nextNoteRelativeDelay = relativeDelay; // Store the delay from CSV
-
-        // Calculate the ABSOLUTE spawn time for this note
-        // nextNoteAbsSpawnTime was the time of the *previous* note read. Add the new delay.
-        nextNoteAbsSpawnTime = nextNoteAbsSpawnTime + nextNoteRelativeDelay;
-
-        // Serial.print(F("Read next: F=")); Serial.print(nextNoteFreq);
-        // Serial.print(F(" Col=")); Serial.print(nextNoteCol);
-        // Serial.print(F(" RelDelay=")); Serial.print(nextNoteRelativeDelay);
-        // Serial.print(F(" AbsSpawn=")); Serial.println(nextNoteAbsSpawnTime);
-
-        return true; // Successfully read and processed a note line
-    }
-
-    return false; // End of file reached without finding a valid note line
-}
-
-
-// Removed freeSongData() function
-
-
 // === Active Note Management (Notes on Screen) ===
 
-// Initialize the dynamic array for active notes
+// Initialize the static array for active notes
 void initActiveNotes() {
     freeActiveNotes(); // Ensure clean state
-    activeNotesCapacity = INITIAL_ACTIVE_NOTES_CAPACITY; // Use reduced initial capacity
     activeNotesCount = 0;
-    activeNotes = (ActiveNote*)malloc(activeNotesCapacity * sizeof(ActiveNote));
-    if (!activeNotes) {
-       Serial.println(F("FATAL: Failed to allocate active notes memory!")); // Use F() macro
-       while(1); // Halt
-    }
-     Serial.println(F("Initialized active notes array.")); // Use F() macro
+    Serial.println(F("Initialized active notes array (static).")); // Use F() macro
 }
 
-// Free memory used by active notes
+// Free memory used by active notes (now just resets count)
 void freeActiveNotes() {
-    if (activeNotes != NULL) {
-        free(activeNotes);
-        activeNotes = NULL;
-        activeNotesCount = 0;
-        activeNotesCapacity = 0;
-        Serial.println(F("Freed active notes memory.")); // Use F() macro
-    }
+    activeNotesCount = 0;
+    Serial.println(F("Freed active notes memory (static).")); // Use F() macro
 }
 
 // Adds a note to the active display using provided data
-bool addActiveNoteFromData(int freq, int col) {
-    if (activeNotesCount >= activeNotesCapacity) {
-        // Double the capacity
-        int newCapacity = activeNotesCapacity * 2;
-        ActiveNote* newNotes = (ActiveNote*)realloc(activeNotes, newCapacity * sizeof(ActiveNote));
-        if (!newNotes) {
-             Serial.println(F("ERROR: Failed to reallocate active notes memory!")); // Use F() macro
-             return false; // Failed to add note
-        }
-        activeNotes = newNotes;
-        activeNotesCapacity = newCapacity;
-        Serial.print(F("Resized active notes capacity to: ")); Serial.println(activeNotesCapacity); // Use F() macro
+bool addActiveNoteFromData(int freq, int col, uint16_t durMs) { // Added durMs parameter
+    // Check if array is full
+    if (activeNotesCount >= MAX_ACTIVE_NOTES) {
+        Serial.println(F("WARN: Max active notes reached!")); // Use F() macro
+        return false; // Cannot add more notes
     }
+
     // Add the new note
     activeNotes[activeNotesCount].col = col;
     activeNotes[activeNotesCount].row = 0; // Start at the top row
     activeNotes[activeNotesCount].freq = freq;
-    activeNotes[activeNotesCount].duration = HIT_NOTE_AUDIBLE_DURATION; // Use fixed duration for hit sound
+    // activeNotes[activeNotesCount].duration = HIT_NOTE_AUDIBLE_DURATION; // Keep or remove? Maybe unused now?
+    activeNotes[activeNotesCount].durationMs = durMs; // Assign the passed duration
     activeNotesCount++;
+    Serial.print(F("[ADD] i=")); Serial.print(activeNotesCount-1);
+    Serial.print(F(", t=")); Serial.print(millis()); // Current game time
+    Serial.print(F(", f=")); Serial.print(freq);
+    Serial.print(F(", d=")); Serial.print(durMs);
+    Serial.print(F(", c=")); Serial.println(col);
     return true; // Note added successfully
 }
 
@@ -499,7 +436,6 @@ void removeActiveNoteAtIndex(int index) {
     activeNotesCount--;
 }
 
-
 // === Game Logic ===
 
 // Main function called repeatedly during PLAYING state
@@ -508,110 +444,80 @@ void runGame() {
     // Calculate effective time into the song, accounting for pauses
     unsigned long currentSongTime = now - songStartTime - totalPausedTime;
 
-    // 1. Update background music playback (reads ahead internally)
-    updateMusicPlayback(currentSongTime);
-
-    // 2. Spawn new VISUAL notes based on song timing (reads ahead internally)
+    // Spawn new visual notes based on song timing
     spawnNotes(currentSongTime);
 
-    // 3. Update falling position of existing VISUAL notes
+    // Update falling position of existing visual notes
     if (now - lastNoteFallTime >= currentNoteFallInterval) {
          updateNotesFall();
          lastNoteFallTime = now;
     }
 
-    // 4. Check for hits/misses (plays HIT sounds)
+    // Check for hits/misses (plays HIT sounds)
     checkHits();
 
-    // 5. Check for song end condition
+    // Check for song end condition (PROGMEM version)
     // Song ends visually when no more notes to spawn AND all notes cleared
-    if (!songHasMoreNotes && activeNotesCount == 0) {
-        Serial.println(F("Song Finished!")); // Use F() macro
-        // Add a small delay to let the last music note finish playing?
-        unsigned long finalNoteEndTime = musicNoteEndTime; // Capture end time before state change potentially stops tone
-        unsigned long timeToWait = (finalNoteEndTime > now) ? (finalNoteEndTime - now) : 0;
-        if (timeToWait > 0 && timeToWait < 500) { // Avoid excessively long waits
-             delay(timeToWait);
-        }
+    if (currentProgmemNoteIndex >= basketCaseSongLength && activeNotesCount == 0) { 
+        Serial.println(F("Song Finished!")); 
         changeState(GAME_OVER);
+        return; // Exit runGame early
     }
+
+    // Update LED Grid
+    // updateLEDGrid(); // Moved to main loop for consistency across states
 }
 
-// Spawns visual notes onto the grid if it's time
+// Spawn visual notes when their time comes
 void spawnNotes(unsigned long currentSongTime) {
-    // Check if it's time to spawn the PRE-READ visual note
-    if (songHasMoreNotes && currentSongTime >= nextNoteAbsSpawnTime) {
-        // Serial.print(F("Spawning visual note at time ")); Serial.println(currentSongTime); // Use F() macro
-
-        // --- Add the active note using the pre-read data ---
-        addActiveNoteFromData(nextNoteFreq, nextNoteCol);
-
-        // --- Immediately read the *next* note's info from SD ---
-        songHasMoreNotes = readNextNoteFromFile(); // Load data for the note AFTER the one we just spawned
-
-        if (!songHasMoreNotes) {
-             Serial.println(F("Reached end of notes in file.")); // Use F() macro
+    // Check if it's time to spawn the *next* note we have data for
+    // and if we haven't reached the end of the song data
+    if (currentProgmemNoteIndex < basketCaseSongLength && currentSongTime >= nextNoteAbsSpawnTime) {
+        // Spawn the note visually
+        // Use the data read previously by setup() or the last call to readNextNoteFromProgmem()
+        if (nextNoteFreq > 0) { // Only spawn if not a rest (freq 0)
+             addActiveNoteFromData(nextNoteFreq, nextNoteColumn, nextNoteDurationMs); // Pass durationMs
+             // Serial.print(F("Spawned note F=")); Serial.print(nextNoteFreq);
+             // Serial.print(F(" at time ")); Serial.println(currentSongTime);
+             // Serial.print(F(" (Target spawn time: ")); Serial.print(nextNoteAbsSpawnTime); Serial.println(F("))"));
         }
-    }
-}
 
-// Updates background music playback
-void updateMusicPlayback(unsigned long currentSongTime) {
-    unsigned long now = millis(); // Use current time for end-time checks
+        // Store the absolute time this note *actually* spawned (or was scheduled to)
+        unsigned long thisNoteSpawnTime = nextNoteAbsSpawnTime; 
 
-    // Check if the currently playing music note should end
-    if (musicPlaying && now >= musicNoteEndTime) {
-        noTone(buzzerPin);
-        musicPlaying = false;
-    }
-
-    // --- Check if the next music note should start ---
-    // Use the same `nextNote...` variables read by `spawnNotes` / `readNextNoteFromFile`.
-    // This assumes music timing aligns directly with visual note spawn times.
-    if (!musicPlaying && songHasMoreNotes && currentSongTime >= nextNoteAbsSpawnTime) {
-
-        int freq = nextNoteFreq; // Use the pre-read frequency
-        unsigned long noteAudibleDuration = MUSIC_NOTE_AUDIBLE_DURATION; // Use the defined constant
-
-        // If CSV had 4 columns (freq, delay, col, music_duration), use that instead:
-        // unsigned long noteAudibleDuration = nextNoteMusicDuration; // (Requires adding parsing to readNextNoteFromFile)
-
-        if (freq > 0) { // Play only if frequency is valid (handle rests)
-            tone(buzzerPin, freq); // Start tone (non-blocking)
-            musicPlaying = true;
-            // Calculate absolute end time based on intended start time + audible duration
-            musicNoteEndTime = (songStartTime + totalPausedTime + nextNoteAbsSpawnTime) + noteAudibleDuration;
-
-            // Serial.print(F("Starting music note F=")); Serial.print(freq); // Use F() macro
-            // Serial.print(F(" EndT=")); Serial.println(musicNoteEndTime); // Use F() macro
-
+        // Read data for the *next* note to be spawned
+        if (readNextNoteFromProgmem()) {
+            // nextNoteAbsSpawnTime = thisNoteSpawnTime + nextNoteRelativeDelay; REMOVED - Spawn time is now read directly from PROGMEM
+            // Serial.print(F("Next note scheduled for time: ")); Serial.println(nextNoteAbsSpawnTime); 
+            // Serial.print(F("  (Based on prev spawn ")); Serial.print(thisNoteSpawnTime); 
+            // Serial.print(F(" + delay ")); Serial.print(nextNoteRelativeDelay); Serial.println(F("))"));
         } else {
-            // Handle rests (freq 0) - just advance the timeline implicitly
-            musicPlaying = false; // Ensure no tone is playing
-            // Calculate when this "rest" ends to allow the next note check
-            // A rest's "duration" is effectively determined by the *next* note's relative delay.
-            // musicNoteEndTime update isn't strictly needed for rests unless tracking precise end.
-            // Serial.println(F("Processing music rest")); // Use F() macro
+            // No more notes left in the song (songOver is true now)
+             Serial.println(F("End of song data reached."));
         }
-
-        // IMPORTANT: We do NOT read the next note here. `spawnNotes` handles reading
-        // the next note after using the current one. Music playback piggybacks on this read state.
     }
 }
-
 
 // Move active notes down the grid
 void updateNotesFall() {
-    // Iterate backwards because we might remove notes
-    for (int i = activeNotesCount - 1; i >= 0; i--) {
-        activeNotes[i].row++;
+    unsigned long currentMillis = millis();
+    if (currentMillis - lastNoteFallTime >= currentNoteFallInterval) {
+       lastNoteFallTime = currentMillis; // Reset the timer for the next fall
 
-        // Check if note fell off the bottom (miss)
-        if (activeNotes[i].row >= NUM_ROWS) { // Note is past the hit row
-            Serial.print(F("Note missed! Index: ")); Serial.println(i); // Use F() macro
-            removeActiveNoteAtIndex(i);
-            combo = 0; // Reset combo on miss
-        }
+        // Iterate backwards because we might remove notes
+        for (int i = activeNotesCount - 1; i >= 0; i--) {
+           activeNotes[i].row++; // <-- MOVE THE NOTE DOWN
+
+           // Check if note fell off the bottom (miss)
+           if (activeNotes[i].row >= NUM_ROWS) { // Note is past the hit row
+               Serial.print(F("[MISS] i=")); Serial.print(i);
+               Serial.print(F(", t=")); Serial.print(currentMillis);
+               Serial.print(F(", r=")); Serial.print(activeNotes[i].row);
+               Serial.print(F(", c=")); Serial.println(activeNotes[i].col);
+               removeActiveNoteAtIndex(i); // Remove AFTER playing sound
+               combo = 0; // Reset combo on miss
+           }
+       }
     }
 }
 
@@ -626,12 +532,18 @@ void checkHits() {
             // Iterate backwards for safe removal
             for (int i = activeNotesCount - 1; i >= 0; i--) {
                  if (activeNotes[i].col == col && activeNotes[i].row == HIT_ROW) {
-                    // Serial.print(F("HIT! Col: ")); Serial.print(col); Serial.print(F(", Note Index: ")); Serial.println(i); // Use F() macro
-                    score += 100 + (combo * 10);
-                    combo++;
-                    // Play the brief HIT sound (might override background music briefly)
-                    tone(buzzerPin, activeNotes[i].freq, activeNotes[i].duration);
-                    removeActiveNoteAtIndex(i); // Remove the hit note
+                    Serial.print(F("[HIT] i=")); Serial.print(i);
+                    Serial.print(F(", t=")); Serial.print(millis());
+                    Serial.print(F(", f=")); Serial.print(activeNotes[i].freq);
+                    Serial.print(F(", d=")); Serial.print(activeNotes[i].durationMs);
+                    Serial.print(F(", r=")); Serial.print(activeNotes[i].row);
+                    Serial.print(F(", c=")); Serial.println(activeNotes[i].col);
+                    // Play the HIT sound (frequency and duration of the hit note)
+                    tone(BUZZER_PIN, activeNotes[i].freq, activeNotes[i].durationMs); // Play hit sound for duration
+
+                    removeActiveNoteAtIndex(i); // Remove the hit note AFTER playing sound
+                    Serial.print(F("[RMV_HIT] i=")); Serial.print(i);
+                    Serial.print(F(", t=")); Serial.println(millis());
                     hitRegistered = true;
                     break; // Only hit one note per column per check cycle
                 }
@@ -642,24 +554,57 @@ void checkHits() {
     }
 }
 
-// --- LED Grid Update ---
+// === PROGMEM Song Reading ===
+bool readNextNoteFromProgmem() {
+    if (currentProgmemNoteIndex >= basketCaseSongLength) {
+        return false; // No more notes
+    }
+
+    // Read data for the current note index from PROGMEM
+    // Use pgm_read_X_near() for data within the same segment (usually fine for arrays)
+    nextNoteAbsSpawnTime = pgm_read_dword_near(&basketCaseSong[currentProgmemNoteIndex].startTimeMs); // Read start time
+    nextNoteFreq = pgm_read_word_near(&basketCaseSong[currentProgmemNoteIndex].frequency);
+    nextNoteDurationMs = pgm_read_dword_near(&basketCaseSong[currentProgmemNoteIndex].durationMs); // Read duration
+    nextNoteColumn = pgm_read_byte_near(&basketCaseSong[currentProgmemNoteIndex].column);
+
+    // DEBUG Print (Optional)
+    // Serial.print(F("Read PROGMEM Note ")); Serial.print(currentProgmemNoteIndex); 
+    // Serial.print(F(": F=")); Serial.print(nextNoteFreq);
+    // Serial.print(F(", Del=")); Serial.print(nextNoteRelativeDelay);
+    // Serial.print(F(", Col=")); Serial.println(nextNoteColumn);
+
+    Serial.print(F(" DEBUG readNextNote: Dur=")); Serial.println(nextNoteDurationMs); // ADDED DEBUG
+
+    currentProgmemNoteIndex++; // Move to the next note for the *next* call
+    return true; // Successfully read a note
+}
+
+// === LED Grid Update ---
 void updateLEDGrid() {
     uint16_t ledState = 0; // 16 bits for 4x4 grid
+
+    // DEBUG: Show active notes count being processed for LEDs
+    Serial.print(F("[LED] N=")); Serial.print(activeNotesCount); Serial.print(F(" { Got: "));
 
     // Set bits corresponding to active note positions
     for (int i = 0; i < activeNotesCount; i++) {
         if (activeNotes[i].row >= 0 && activeNotes[i].row < NUM_ROWS) {
            int bitIndex = activeNotes[i].row * NUM_COLS + activeNotes[i].col;
             if(bitIndex >= 0 && bitIndex < 16) { // Ensure valid index for 16 LEDs
-               bitSet(ledState, bitIndex);
+                bitSet(ledState, bitIndex);
+                 // DEBUG: Show row/col being added to LED state
+                 Serial.print(F(" (")); Serial.print(activeNotes[i].row);
+                 Serial.print(F(",")); Serial.print(activeNotes[i].col);
+                 Serial.print(F(")"));
             }
         }
     }
+    Serial.println(F(" }")); // DEBUG: End LED note list
 
-    // Send data to shift registers (** REMAP PINS! **)
+    // Send data to shift registers (Original Order: High byte first)
     digitalWrite(LATCH_PIN, LOW);
-    shiftOut(DATA_PIN, CLOCK_PIN, MSBFIRST, (ledState >> 8) & 0xFF); // High byte
-    shiftOut(DATA_PIN, CLOCK_PIN, MSBFIRST, ledState & 0xFF);        // Low byte
+    shiftOut(DATA_PIN, CLOCK_PIN, MSBFIRST, (ledState >> 8) & 0xFF); // High byte (Rows 2/3)
+    shiftOut(DATA_PIN, CLOCK_PIN, MSBFIRST, ledState & 0xFF);        // Low byte (Rows 0/1)
     digitalWrite(LATCH_PIN, HIGH);
 }
 
@@ -671,8 +616,7 @@ void clearLEDGrid() {
      digitalWrite(LATCH_PIN, HIGH);
 }
 
-
-// --- Input Handling ---
+// === Input Handling ---
 
 // State variables for nav button
 byte navButtonState = HIGH;
@@ -705,23 +649,14 @@ void handleNavButton() {
                 unsigned long pressDuration = now - navButtonPressStartTime;
 
                 if (!navButtonHeld && pressDuration < TAP_THRESHOLD) {
-                    // --- TAP ACTION ---
+                    // --- TAP ACTION --- 
                     Serial.println(F("Nav Button Tapped")); // Use F() macro
-                    if (currentState == SONG_SELECTION && numSongs > 0) {
-                        changeState(LOADING_SONG);
-                        updateDisplay(); // Show "Loading..."
-                        if (loadSong(songFiles[selectedSongIndex])) { // loadSong now reads first note
-                            changeState(PLAYING);
-                        } else {
-                            changeState(SONG_SELECTION);
-                            lcd.clear(); lcd.print(F("Load Failed!")); delay(1000); // Use F() macro
-                        }
-                    } else if (currentState == PLAYING) {
+                    if (currentState == PLAYING) {
                         changeState(PAUSED);
                     } else if (currentState == PAUSED) {
                         changeState(PLAYING);
                     } else if (currentState == GAME_OVER) {
-                        changeState(SONG_SELECTION);
+                         setup(); // Tap to restart game from Game Over
                     }
                 }
                 // Reset hold flag on release
@@ -734,47 +669,14 @@ void handleNavButton() {
     if (navButtonState == LOW && !navButtonHeld) {
         if (now - navButtonPressStartTime >= HOLD_THRESHOLD) {
             navButtonHeld = true;
-            // --- HOLD ACTION ---
+            // --- HOLD ACTION --- 
             Serial.println(F("Nav Button Held")); // Use F() macro
              if (currentState == PLAYING || currentState == PAUSED || currentState == GAME_OVER) {
-                  changeState(SONG_SELECTION); // Hold action = return to menu
+                  setup(); // Hold action = return to game
              }
         }
     }
 }
-
-int lastPotValue = -1;
-void handlePotentiometer() {
-    int potValue = analogRead(POT_PIN); // 0-1023
-
-    if (abs(potValue - lastPotValue) < 15) { // Increased threshold slightly
-        return;
-    }
-    lastPotValue = potValue;
-
-    if (currentState == SONG_SELECTION && numSongs > 0) {
-        int mappedIndex = map(potValue, 0, 1023, 0, numSongs);
-        mappedIndex = constrain(mappedIndex, 0, numSongs - 1);
-
-        if (mappedIndex != selectedSongIndex) {
-            selectedSongIndex = mappedIndex;
-             // Serial.print(F("Pot selected song index: ")); Serial.println(selectedSongIndex); // Use F() macro - Can be noisy
-            updateDisplay(); // Update LCD immediately
-        }
-    } else if (currentState == PAUSED) {
-        float mappedTempo = map(potValue, 0, 1023, 50, 200) / 100.0; // 0.5x to 2.0x
-        mappedTempo = constrain(mappedTempo, 0.5, 2.0);
-
-        if (abs(mappedTempo - tempoMultiplier) > 0.05) {
-            tempoMultiplier = mappedTempo;
-            currentNoteFallInterval = (unsigned long)(NOTE_FALL_INTERVAL_BASE / tempoMultiplier);
-            Serial.print(F("Tempo changed to: ")); Serial.print(tempoMultiplier); // Use F() macro
-            Serial.print(F("x, Fall Interval: ")); Serial.println(currentNoteFallInterval); // Use F() macro
-            updateDisplay();
-        }
-    }
-}
-
 
 // === Display Updates (Using F() macro) ===
 
@@ -782,49 +684,9 @@ void updateDisplay() {
     // Simple check to update only if state changed? More complex diffing needed for full optimization.
     // For now, update based on state.
     switch (currentState) {
-        case IDLE:            updateDisplayIdle(); break;
-        case SONG_SELECTION:  updateDisplaySongSelection(); break;
-        case LOADING_SONG:    updateDisplayLoading(); break;
         case PLAYING:         updateDisplayPlaying(); break;
         case PAUSED:          updateDisplayPaused(); break;
         case GAME_OVER:       updateDisplayGameOver(); break;
-    }
-}
-
-void updateDisplayIdle() {
-    // Display might show SD status / No Songs message (handled elsewhere currently)
-    // lcd.setCursor(0, 0); lcd.print(F("System Idle     ")); // Example
-    // lcd.setCursor(0, 1); lcd.print(F("                "));
-}
-
-void updateDisplaySongSelection() {
-    lcd.setCursor(0, 0);
-    lcd.print(F("Select Song:    ")); // Use F() macro, pad
-
-    lcd.setCursor(0, 1);
-    if (numSongs > 0) {
-        char displayBuffer[LCD_COLS + 1];
-        // Make sure filename doesn't overflow buffer space with prefix
-        snprintf(displayBuffer, sizeof(displayBuffer), "%d/%d ", selectedSongIndex + 1, numSongs);
-        strncat(displayBuffer, songFiles[selectedSongIndex], sizeof(displayBuffer) - strlen(displayBuffer) - 1);
-        lcd.print(displayBuffer);
-        // Clear rest of line
-        for (int i = strlen(displayBuffer); i < LCD_COLS; i++) lcd.print(" ");
-    } else {
-        lcd.print(F("No Songs Found! ")); // Use F() macro
-    }
-}
-
-
-void updateDisplayLoading() {
-    lcd.setCursor(0, 0);
-    lcd.print(F("Loading Song... ")); // Use F() macro
-    lcd.setCursor(0, 1);
-    if (numSongs > 0 && selectedSongIndex >= 0 && selectedSongIndex < numSongs) { // Check bounds
-       lcd.print(songFiles[selectedSongIndex]);
-       for (int i = strlen(songFiles[selectedSongIndex]); i < LCD_COLS; i++) lcd.print(" ");
-    } else {
-       lcd.print(F("                ")); // Clear line if selection invalid
     }
 }
 
@@ -858,5 +720,3 @@ void updateDisplayGameOver() {
     snprintf(buffer, sizeof(buffer), "Score: %-8d", score);
     lcd.print(buffer);
 }
-
-

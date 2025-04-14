@@ -17,8 +17,8 @@
       {
         "type": "wokwi-potentiometer",
         "id": "pot1",
-        "top": -382.22414791002836,
-        "left": -142.7931005971348,
+        "top": 582.22414791002836,
+        "left": 142.7931005971348,
         "attrs": {}
       },
       {
@@ -136,8 +136,8 @@
       [ "btn3:1.l", "bb1:tn.4", "green", [ "h0" ] ],
       [ "btn4:1.l", "bb1:tn.5", "green", [ "h0" ] ],
       [ "navBtn:1.l", "bb1:tn.6", "red", [ "h0" ] ],
-      [ "buzzer1:+", "uno:7", "yellow", [ "h0" ] ],
-      [ "buzzer1:-", "bb1:tn.7", "black", [ "h0" ] ],
+      [ "buzzer1:2", "uno:7", "yellow", [ "h0" ] ],
+      [ "buzzer1:1", "bb1:tn.7", "black", [ "h0" ] ],
       [ "shift1:STCP", "uno:8", "orange", [ "h0" ] ],
       [ "shift1:SHCP", "uno:A0", "green", [ "h0" ] ],
       [ "shift1:DS", "uno:A2", "yellow", [ "h0" ] ],
@@ -146,8 +146,8 @@
       [ "shift2:VCC", "bb1:tp.3", "red", [ "h0" ] ],
       [ "shift1:GND", "bb1:tn.8", "black", [ "h0" ] ],
       [ "shift2:GND", "bb1:tn.9", "black", [ "h0" ] ],
-      [ "shift2:STCP", "uno:10", "orange", [ "h0" ] ],
-      [ "shift2:SHCP", "uno:13", "green", [ "h0" ] ],
+      [ "shift2:STCP", "uno:8", "orange", [ "h0" ] ],
+      [ "shift2:SHCP", "uno:A0", "green", [ "h0" ] ],
       [ "shift1:Q0", "led1:A", "white", [ "h0" ] ],
       [ "led1:C", "bb1:tn.10", "black", [ "h0" ] ],
       [ "shift1:Q1", "led2:A", "white", [ "h0" ] ],
@@ -191,8 +191,8 @@
       [ "uno:5V", "sd1:VCC", "red", [ "v0" ] ],
       [ "uno:GND", "sd1:GND", "black", [ "v0" ] ],
       [ "uno:5V", "pot1:VCC", "red", [ "v0" ] ],
-      [ "uno:GND", "pot1:GND", "black", [ "v0" ] ],
-      [ "uno:A1", "pot1:pin", "blue", [ "v0" ] ]
+      [ "uno:GND.3", "pot1:GND", "black", [ "v0" ] ],
+      [ "uno:A1", "pot1:SIG", "blue", [ "v0" ] ]
     ],
     "dependencies": {}
   }
