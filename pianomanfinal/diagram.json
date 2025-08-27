@@ -7,13 +7,7 @@
       { "type": "wokwi-arduino-uno", "id": "uno", "top": 298.2, "left": -58.2, "attrs": {} },
       { "type": "wokwi-74hc595", "id": "shift1", "top": 37.2, "left": -52.16, "attrs": {} },
       { "type": "wokwi-74hc595", "id": "shift2", "top": -1.2, "left": 53.44, "attrs": {} }, 
-      {
-        "type": "wokwi-microsd-card",
-        "id": "sd1",
-        "top": -382.22414791002836,
-        "left": -142.7931005971348,
-        "attrs": {}
-      },
+
       {
         "type": "wokwi-potentiometer",
         "id": "pot1",
@@ -121,7 +115,8 @@
         "top": -233.6,
         "left": -224.8,
         "attrs": { "pins": "i2c" }
-      }
+      },
+      { "type": "wokwi-servo", "id": "servo1", "top": 11.2, "left": -83.87, "attrs": {} }
     ],
     "connections": [
       [ "uno:5V", "bb1:tp.1", "red", [ "v0" ] ],
@@ -192,7 +187,11 @@
       [ "uno:GND", "sd1:GND", "black", [ "v0" ] ],
       [ "uno:5V", "pot1:VCC", "red", [ "v0" ] ],
       [ "uno:GND.3", "pot1:GND", "black", [ "v0" ] ],
-      [ "uno:A1", "pot1:SIG", "blue", [ "v0" ] ]
+      [ "uno:A1", "pot1:SIG", "blue", [ "v0" ] ],
+      [ "uno:9", "servo1:PWM", "orange", [ "v0" ] ],
+      [ "uno:5V", "servo1:V+", "red", [ "v0" ] ],
+      [ "uno:GND.2", "servo1:GND", "black", [ "v0" ] ]
+      
     ],
     "dependencies": {}
   }

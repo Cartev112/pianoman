@@ -7,11 +7,14 @@ import collections # Needed for deque
 
 # Define the input MIDI file path
 # Make sure this path is correct for your system
-file = r"C:\Users\cwhit\OneDrive\Desktop\piano man\basketcase.mid"
+file = r"C:\Users\cwhit\OneDrive\Desktop\piano man\basketcasemidi.mid"
 # Define the desired output CSV file path
-output_file = "test_corrected.csv"
+output_file = "basketcase.csv"
+
+
 
 def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
+    tempos_found_details = []
     """
     Converts a MIDI file to a CSV format containing frequency, duration (in milliseconds),
     and assigned column for buzzer playback.
@@ -65,7 +68,11 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
 
             if msg.type == 'set_tempo':
                 tempo = msg.tempo
-                print(f"  Tempo changed to {tempo} at time {current_time_ms / 1000.0:.3f}s")
+                bpm = 60000000.0 / tempo # Calculate BPM
+                ms_per_beat = tempo / 1000.0
+                # Record the tempo and the time it occurred
+                tempos_found_details.append({'time_ms': current_time_ms, 'tempo_us': tempo, 'bpm': bpm, 'ms_per_beat': ms_per_beat})
+                print(f"  Tempo changed to {tempo} us/beat ({bpm:.2f} BPM) at time {current_time_ms / 1000.0:.3f}s")
 
             elif msg.type == 'note_on' and msg.velocity > 0:
                 # Append the start time to the deque for this note
@@ -106,6 +113,29 @@ def midi_to_buzzer_data(midi_file, output_csv, num_columns=4):
 
 
     # --- Post-processing ---
+    print(f"\n--- Tempo Analysis for {midi_file} ---")
+    if not tempos_found_details:
+        # If no set_tempo message, use MIDI default
+        default_tempo_us = 500000
+        default_bpm = 60000000.0 / default_tempo_us
+        default_ms_per_beat = default_tempo_us / 1000.0
+        print(f"No 'set_tempo' messages found. Assuming MIDI default:")
+        print(f"  Tempo: {default_tempo_us} us/beat")
+        print(f"  BPM: {default_bpm:.2f}")
+        print(f"  Milliseconds Per Beat: {default_ms_per_beat:.1f}")
+        # Use this default value for the Arduino constant
+        first_ms_per_beat = default_ms_per_beat
+    else:
+        # Print all tempos found
+        for tempo_info in tempos_found_details:
+            print(f"  At {tempo_info['time_ms']/1000.0:.3f}s: {tempo_info['tempo_us']} us/beat ({tempo_info['bpm']:.2f} BPM) -> {tempo_info['ms_per_beat']:.1f} ms/beat")
+        # Usually, the first tempo is the most relevant for the overall feel
+        first_ms_per_beat = tempos_found_details[0]['ms_per_beat']
+        print(f"\n  >>> Recommended ms_per_beat for Arduino (based on first tempo): {first_ms_per_beat:.0f}") # Round to nearest integer for Arduino unsigned long
+
+    print("------------------------------------")
+    # --- End Tempo Analysis ---
+
 
     # 1. Sort events by start time - crucial for correct playback order and column assignment
     output_events.sort(key=lambda x: x['start_time_ms'])

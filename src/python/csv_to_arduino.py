@@ -3,8 +3,8 @@ import csv
 import sys
 
 # --- Configuration ---
-input_csv_file = "test_corrected.csv"
-output_array_name = "basketCaseSong" # Name of the array in the C++ code
+input_csv_file = "wewillrockyou2.csv"
+output_array_name = "wewillrockyouSong" # Name of the array in the C++ code
 # -------------------
 
 def csv_to_arduino_array(input_csv, array_name):
